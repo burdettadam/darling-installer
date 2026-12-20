@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <regex>
 #include <map>
+#include <unistd.h>
+#include <limits.h>
 #include <CoreFoundation/CFDate.h>
 
 enum class ListMode { ListAll, ListFiles, ListDirs };
@@ -17,12 +19,14 @@ static void showHelp();
 static void listPackages(bool plist, std::regex* re);
 static void listFiles(const char* packageId, ListMode mode);
 static void showPackageInfo(const char* packageId, bool plist);
+static void showFileInfo(const char* path);
 
 int main_pkgutil(int argc, char** argv)
 {
 	const char* volume = "/";
 	const char* pkgs_reStr = nullptr;
 	const char* packageId = nullptr;
+	const char* filePath = nullptr;
 	std::regex pkgs_re;
 	bool pkgs = false, pkgs_plist = false, files = false, forget = false, pkginfo = false,
 			pkginfo_plist = false;
@@ -39,6 +43,7 @@ int main_pkgutil(int argc, char** argv)
 		{ "forget", required_argument, 0, 0},
 		{ "pkg-info", required_argument, 0, 0},
 		{ "pkg-info-plist", required_argument, 0, 0},
+		{ "file-info", required_argument, 0, 0},
 		{ nullptr, 0, 0, 0}
 	};
 	if (argc < 2)
@@ -106,12 +111,17 @@ int main_pkgutil(int argc, char** argv)
 					pkginfo_plist = true;
 					packageId = optarg;
 					break;
+				case 10:
+					if (filePath)
+						throw std::runtime_error("--file-info specified multiple times");
+					filePath = optarg;
+					break;
 			}
 		}
 		
 		if (optind < argc)
 			showHelp();
-		if (int(pkgs) + int(pkgs_plist) + int(files) + int(forget) + int(pkginfo) + int(pkginfo_plist) > 1)
+		if (int(pkgs) + int(pkgs_plist) + int(files) + int(forget) + int(pkginfo) + int(pkginfo_plist) + int(filePath != nullptr) > 1)
 			throw std::runtime_error("Multiple commands specified");
 		
 		if (pkgs_reStr != nullptr)
@@ -122,6 +132,12 @@ int main_pkgutil(int argc, char** argv)
 			if (strcmp(volume, "/") != 0)
 				throw std::runtime_error("Only volume '/' is supported");
 			listPackages(pkgs_plist, pkgs_reStr ? &pkgs_re : nullptr);
+		}
+		else if (filePath)
+		{
+			if (strcmp(volume, "/") != 0 || only_files || only_dirs)
+				throw std::runtime_error("--file-info requires the root volume and no listing filters");
+			showFileInfo(filePath);
 		}
 		else if (files)
 		{
@@ -175,6 +191,7 @@ void showHelp()
 			"\t--pkgs=regex           List all installed package IDs that match the given regex.\n"
 			"\t--pkgs-plist           List all installed package IDs, printed in plist format.\n"
 			"\t--files pkgId          List files installed by package 'pkgId'.\n"
+			"\t--file-info path       Show receipt ownership and permissions for a path.\n"
 			"\t--forget pkgId         Remove package 'pkgId' from installer's database.\n"
 			"\t--pkg-info pkgId       Show installation information on package 'pkgId'.\n"
 			"\t--pkg-info-plist pkgId Show installation information on package 'pkgId' in plist format.\n";
@@ -251,13 +268,67 @@ void listFiles(const char* packageId, ListMode mode)
 	if (!ReceiptsDb::getInstalledPackageInfo(packageId, installedPackageInfo))
 		throw std::runtime_error("No such package is installed");
 	
-	tree = ReceiptsDb::getInstalledPackageBOM(packageId)->getFilesTree();
+	auto bom = ReceiptsDb::getInstalledPackageBOM(packageId);
+	if (!bom)
+		throw std::runtime_error("No bill of materials for this package");
+	tree = bom->getFilesTree();
 	
 	// Remove / at end to avoid double /
 	if (!installedPackageInfo.prefixPath.empty() && installedPackageInfo.prefixPath[installedPackageInfo.prefixPath.length()-1] == '/')
 		installedPackageInfo.prefixPath.resize(installedPackageInfo.prefixPath.length()-1);
 	
 	listFiles(tree, installedPackageInfo.prefixPath, mode, BOMFilesBTree::kRootDirectory);
+}
+
+static void showFileInfo(const char* path)
+{
+	// Query receipt data even when the installed file has changed or gone.
+	// In particular a symlink is a package entry in its own right.
+	if (!*path)
+		throw std::runtime_error("Empty file path");
+	std::string absolute(path);
+	if (absolute.front() != '/')
+	{
+		char cwd[PATH_MAX];
+		if (!getcwd(cwd, sizeof(cwd)))
+			throw std::runtime_error("Cannot determine current directory");
+		absolute = std::string(cwd) + "/" + absolute;
+	}
+	std::string name;
+	for (size_t start = 1; start < absolute.size();)
+	{
+		auto end = absolute.find('/', start);
+		auto part = absolute.substr(start, end - start);
+		if (part == "..")
+			name.resize(name.empty() ? 0 : name.rfind('/'));
+		else if (!part.empty() && part != ".")
+			name += "/" + part;
+		if (end == std::string::npos)
+			break;
+		start = end + 1;
+	}
+	if (name.empty())
+		name = "/";
+	std::cout << "volume: /\npath: " << name << '\n';
+	for (const auto& id : ReceiptsDb::getInstalledPackages())
+	{
+		ReceiptsDb::InstalledPackageInfo info;
+		if (!ReceiptsDb::getInstalledPackageInfo(id.c_str(), info))
+			continue;
+		std::string prefix = info.prefixPath;
+		if (prefix.empty() || prefix.back() != '/')
+			prefix += '/';
+		if (name.compare(0, prefix.size(), prefix) != 0)
+			continue;
+		auto bom = ReceiptsDb::getInstalledPackageBOM(id.c_str());
+		BOMPathElement entry;
+		if (!bom || !bom->getFilesTree()->lookupPath(name.substr(prefix.size()), entry))
+			continue;
+		std::cout << "\npkgid: " << id << "\npkg-version: " << info.version
+			<< "\ninstall-time: " << time_t(info.installDate + kCFAbsoluteTimeIntervalSince1970)
+			<< "\nuid: " << entry.uid() << "\ngid: " << entry.gid()
+			<< "\nmode: " << std::oct << (entry.mode() & 07777) << std::dec << '\n';
+	}
 }
 
 void showPackageInfo(const char* packageId, bool plist)

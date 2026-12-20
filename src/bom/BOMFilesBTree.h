@@ -20,7 +20,7 @@ public:
 	
 	void listDirectory(uint32_t parentID, std::map<uint32_t, BOMPathElement>& contents);
 	
-	static CompareResult keyComparator(const BOMPathKey* k1, const BOMPathKey* k2);
+	bool lookupPath(const std::string& relative, BOMPathElement& entry);
 };
 
 #endif /* BOMFILESBTREE_H */

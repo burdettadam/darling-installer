@@ -1,5 +1,5 @@
 #include "BOMFilesBTree.h"
-#include <cstring>
+#include <algorithm>
 
 void BOMFilesBTree::listDirectory(uint32_t parentID, std::map<uint32_t, BOMPathElement>& contents)
 {
@@ -11,7 +11,13 @@ void BOMFilesBTree::listDirectory(uint32_t parentID, std::map<uint32_t, BOMPathE
 	key.parentItemID = htobe32(parentID);
 	key.name[0] = 0;
 	
-	leaves = findLeafNodes(&key, BOMFilesBTree::KeyComparator(keyComparator));
+	// The entire parent is the search range, including subsequent leaves
+	// that start with another child of the same directory.
+	leaves = findLeafNodes(&key, [](const void* left, const void* right) {
+		auto a = be(static_cast<const BOMPathKey*>(left)->parentItemID);
+		auto b = be(static_cast<const BOMPathKey*>(right)->parentItemID);
+		return a < b ? Smaller : a > b ? Greater : Equal;
+	});
 	
 	for (BOMBTreeNode& leaf : leaves)
 	{
@@ -43,12 +49,32 @@ void BOMFilesBTree::listDirectory(uint32_t parentID, std::map<uint32_t, BOMPathE
 	}
 }
 
-BOMBTree::CompareResult BOMFilesBTree::keyComparator(const BOMPathKey* k1, const BOMPathKey* k2)
+bool BOMFilesBTree::lookupPath(const std::string& relative, BOMPathElement& entry)
 {
-	if (be(k2->parentItemID) > be(k2->parentItemID))
-		return Greater;
-	else if (be(k2->parentItemID) < be(k2->parentItemID))
-		return Smaller;
-	else
-		return (BOMBTree::CompareResult) strcmp(k1->name, k2->name);
+	uint32_t parent = kRootDirectory;
+	std::map<uint32_t, BOMPathElement> children;
+	for (size_t start = 0; start < relative.size();)
+	{
+		const auto end = relative.find('/', start);
+		const auto component = relative.substr(start, end - start);
+		if (component.empty() || component == "." || component == "..")
+			return false;
+		listDirectory(parent, children);
+		auto found = std::find_if(children.begin(), children.end(),
+			[&](const std::pair<const uint32_t, BOMPathElement>& child) {
+				return child.second.name() == component;
+			});
+		if (found == children.end())
+			return false;
+		if (end == std::string::npos)
+		{
+			entry = found->second;
+			return true;
+		}
+		if (!found->second.isDirectory())
+			return false;
+		parent = found->first;
+		start = end + 1;
+	}
+	return false;
 }
