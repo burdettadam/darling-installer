@@ -23,7 +23,6 @@ set(INSTALLER_ENGINE_SOURCES
 	src/archive/FileReader.cpp
 	src/archive/XARArchive.cpp
 	src/archive/SubReader.cpp
-	src/archive/ArchivedFileReader.cpp
 	src/archive/GzipReader.cpp
 	src/archive/CPIOArchive.cpp
 	src/archive/PbzxReader.cpp
@@ -51,7 +50,7 @@ add_darling_executable(installer
 	src/main-pkgutil.cpp
 )
 
-target_link_libraries(installer z lzma bz2 xml2 cxx CoreFoundation Foundation)
+target_link_libraries(installer z lzma darling_xar_archive xml2 cxx CoreFoundation Foundation)
 install(TARGETS installer RUNTIME DESTINATION libexec/darling/usr/bin)
 
 set(BINARY_PACKAGING_MODE ON)
@@ -80,7 +79,7 @@ if (COMPONENT_gui)
 		src/app/InstallerWindowController.mm
 		src/app/HTMLText.m
 		PROPERTIES COMPILE_FLAGS -fobjc-arc)
-	target_link_libraries(InstallerApp z lzma bz2 xml2 cxx AppKit CoreFoundation Foundation objc)
+	target_link_libraries(InstallerApp z lzma darling_xar_archive xml2 cxx AppKit CoreFoundation Foundation objc)
 
 	set(Installer_contents "libexec/darling/System/Library/CoreServices/Installer.app/Contents")
 	file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/PkgInfo "APPLinst")
