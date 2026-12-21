@@ -26,7 +26,7 @@ namespace ReceiptsDb
 	
 	std::set<std::string> getInstalledPackages();
 	std::string prepareJournalPath();
-	void removePackage(const char* identifier);
+	void removePackage(const char* identifier, bool removePayload);
 }
 
 #endif /* RECEIPTSDB_H */

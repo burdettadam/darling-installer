@@ -1423,6 +1423,39 @@ int Installer::installPayload(const char* subdir)
 	phase("Installing package...", 10);
 	installerinfra::JournalAttempt attempt(ReceiptsDb::prepareJournalPath(), identifier,
 		m_target, m_pkgInfo->version());
+	ReceiptsDb::InstalledPackageInfo newPackageInfo;
+	// Prepare the receipt and validate both images before any payload or script effects.
+	newPackageInfo.identifier = identifier;
+	newPackageInfo.installDate = CFAbsoluteTimeGetCurrent();
+	newPackageInfo.installProcessName = "installer";
+	newPackageInfo.packageFileName = getPackageName();
+	newPackageInfo.prefixPath = concatPaths(m_target, m_installLocation);
+	newPackageInfo.version = m_pkgInfo->version();
+	
+	installerinfra::ReceiptPair pair;
+	pair.plist.present = true;
+	pair.plist.bytes = ReceiptsDb::serializeInstalledPackageInfo(newPackageInfo);
+	bomFile.reset(m_archive->openFile(getSubdirFilePath("Bom")));
+	if (bomFile)
+	{
+		uint64_t length = bomFile->length();
+		if (length > 64u * 1024u * 1024u)
+			throw std::runtime_error("BOM exceeds receipt journal limit");
+		pair.bom.present = true;
+		pair.bom.bytes.resize(static_cast<size_t>(length));
+		size_t done = 0;
+		while (done < pair.bom.bytes.size())
+		{
+			int32_t chunk = std::min<size_t>(65536, pair.bom.bytes.size() - done);
+			int32_t got = bomFile->read(pair.bom.bytes.data() + done, chunk, done);
+			if (got <= 0 || got > chunk)
+				throw std::runtime_error("Short read while staging BOM");
+			done += got;
+		}
+	}
+	bomFile.reset();
+	attempt.stage(RECEIPTS_DIR, identifier, pair);
+	pair=installerinfra::ReceiptPair{};
 	// Start before any component scripts or previous-version removal.
 	attempt.applying();
 	
@@ -1497,36 +1530,7 @@ int Installer::installPayload(const char* subdir)
 	phase("Finishing the installation...", 90);
 	attempt.publishing();
 	
-	// Write a plist about installed package
-	installedPackageInfo.identifier = identifier;
-	installedPackageInfo.installDate = CFAbsoluteTimeGetCurrent();
-	installedPackageInfo.installProcessName = "installer";
-	installedPackageInfo.packageFileName = getPackageName();
-	installedPackageInfo.prefixPath = concatPaths(m_target, m_installLocation);
-	installedPackageInfo.version = m_pkgInfo->version();
-	
-	installerinfra::ReceiptPair pair;
-	pair.plist.present = true;
-	pair.plist.bytes = ReceiptsDb::serializeInstalledPackageInfo(installedPackageInfo);
-	bomFile.reset(m_archive->openFile(getSubdirFilePath("Bom")));
-	if (bomFile)
-	{
-		uint64_t length = bomFile->length();
-		if (length > 64u * 1024u * 1024u)
-			throw std::runtime_error("BOM exceeds receipt journal limit");
-		pair.bom.present = true;
-		pair.bom.bytes.resize(static_cast<size_t>(length));
-		size_t done = 0;
-		while (done < pair.bom.bytes.size())
-		{
-			int32_t chunk = std::min<size_t>(65536, pair.bom.bytes.size() - done);
-			int32_t got = bomFile->read(pair.bom.bytes.data() + done, chunk, done);
-			if (got <= 0 || got > chunk)
-				throw std::runtime_error("Short read while staging BOM");
-			done += got;
-		}
-	}
-	attempt.publish(RECEIPTS_DIR, identifier, pair);
+	attempt.publish(RECEIPTS_DIR, identifier);
 	attempt.committed();
 
 	phase("The software was successfully installed.", 100);

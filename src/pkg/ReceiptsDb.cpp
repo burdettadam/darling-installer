@@ -1,4 +1,6 @@
 #include "ReceiptsDb.h"
+#include "Uninstaller.h"
+#include "JournalAttempt.h"
 #include <unistd.h>
 #include <memory>
 #include <CoreFoundation/CFPropertyList.h>
@@ -255,18 +257,35 @@ std::set<std::string> ReceiptsDb::getInstalledPackages()
 	return rv;
 }
 
-void ReceiptsDb::removePackage(const char* identifier)
+void ReceiptsDb::removePackage(const char* identifier, bool removePayload)
 {
-	std::string path;
-	
-	path = getReceiptsPath(identifier, ".bom");
-	::unlink(path.c_str());
-	
-	path = getReceiptsPath(identifier, ".plist");
-	::unlink(path.c_str());
+	// Validate the identifier before opening the database; all mutators share
+	// one lease and preserve the original native receipts until publication.
+	getReceiptsPath(identifier, ".plist");
+	using namespace installerinfra;
+	JournalAttempt attempt(prepareJournalPath(), identifier, "/", "",
+		removePayload ? Operation::Uninstall : Operation::Forget);
+	std::unique_ptr<Uninstaller> uninstaller;
+	if (removePayload)
+	{
+		InstalledPackageInfo info;
+		if (!getInstalledPackageInfo(identifier, info))
+			throw std::runtime_error("No such package is installed");
+		if (info.prefixPath.empty() || info.prefixPath.front() != '/')
+			throw std::runtime_error("Invalid install prefix");
+		auto bom = getInstalledPackageBOM(identifier);
+		if (!bom)
+			throw std::runtime_error("No BOM available for uninstall; use pkgutil --forget to remove receipts only");
+		uninstaller.reset(new Uninstaller(bom, info.prefixPath.c_str()));
+	}
+	attempt.stage(RECEIPTS_DIR, identifier, ReceiptPair{}, true);
+	attempt.applying();
+	if (uninstaller)
+		uninstaller->uninstall();
+	attempt.publishing();
+	attempt.publish(RECEIPTS_DIR, identifier);
+	attempt.committed();
 }
-
-
 
 std::string ReceiptsDb::prepareJournalPath()
 {
