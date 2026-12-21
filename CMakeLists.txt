@@ -23,9 +23,8 @@ set(INSTALLER_ENGINE_SOURCES
 	src/archive/FileReader.cpp
 	src/archive/XARArchive.cpp
 	src/archive/SubReader.cpp
-	src/archive/GzipReader.cpp
-	src/archive/CPIOArchive.cpp
-	src/archive/PbzxReader.cpp
+	src/archive/LibarchivePayload.cpp
+	src/archive/PayloadHardlinks.cpp
 	src/bom/BOMStore.cpp
 	src/bom/BOMBTree.cpp
 	src/bom/BOMFilesBTree.cpp
