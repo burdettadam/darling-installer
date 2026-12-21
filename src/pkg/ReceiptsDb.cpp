@@ -1,4 +1,6 @@
 #include "ReceiptsDb.h"
+#include "Uninstaller.h"
+#include "ReceiptTransaction.h"
 #include <unistd.h>
 #include <memory>
 #include <CoreFoundation/CFPropertyList.h>
@@ -255,18 +257,20 @@ std::set<std::string> ReceiptsDb::getInstalledPackages()
 	return rv;
 }
 
-void ReceiptsDb::removePackage(const char* identifier)
+void ReceiptsDb::removePackage(const char* identifier, Removal mode)
 {
-	std::string path;
-	
-	path = getReceiptsPath(identifier, ".bom");
-	::unlink(path.c_str());
-	
-	path = getReceiptsPath(identifier, ".plist");
-	::unlink(path.c_str());
+	// Take the same lease as installation and recovery before reading the
+	// installed BOM. An upgrade already owns it and calls Uninstaller directly.
+	const auto database = prepareJournalPath();
+	installerinfra::JournalLease lease(database);
+	installerinfra::InstallJournal(database).requireResolved();
+	if (mode == Removal::PayloadAndReceipt)
+	{
+		Uninstaller package(identifier);
+		package.uninstall();
+	}
+	installerinfra::publishReceiptPair(RECEIPTS_DIR, identifier, {});
 }
-
-
 
 std::string ReceiptsDb::prepareJournalPath()
 {
