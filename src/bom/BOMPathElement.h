@@ -14,13 +14,18 @@ class BOMPathElement
 {
 public:
 	BOMPathElement() {}
-	
-	BOMPathElement(const char* name, BOMPathRecord* record, uint64_t size64)
-	: m_name(name), m_size64(size64), m_record(*record)
-	{
-		if (record->fileType == kBOMFileTypeSymlink)
-			m_link = std::string(record->linkName, be(record->linkNameLength));
-	}
+    explicit BOMPathElement(const installerinfra::BomEntry& e)
+        : m_name(e.name), m_link(e.linkTarget), m_size64(0), m_record{}
+    {
+        m_record.fileType=static_cast<BOMFileType>(e.type);
+        m_record.architecture=htobe16(e.architecture);
+        m_record.fileMode=htobe16(e.mode);
+        m_record.uid=htobe32(e.uid);
+        m_record.gid=htobe32(e.gid);
+        m_record.mtime=htobe32(e.mtime);
+        m_record.size32=htobe32(e.size32);
+        m_record.crc32=htobe32(e.checksumOrDevice);
+    }
 	
 	const std::string& name() const { return m_name; }
 	BOMFileType type() const { return m_record.fileType; }
