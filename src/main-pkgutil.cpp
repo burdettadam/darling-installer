@@ -155,7 +155,9 @@ int main_pkgutil(int argc, char** argv)
 		}
 		else if (forget)
 		{
-			ReceiptsDb::removePackage(packageId);
+			if (strcmp(volume, "/") != 0)
+				throw std::runtime_error("Only volume '/' is supported");
+			ReceiptsDb::removePackage(packageId, false);
 		}
 		else if (pkginfo || pkginfo_plist)
 		{
@@ -356,3 +358,4 @@ void showPackageInfo(const char* packageId, bool plist)
 		std::cout << plist;
 	}
 }
+

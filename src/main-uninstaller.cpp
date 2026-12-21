@@ -24,9 +24,7 @@ int main_uninstaller(int argc, char** argv)
 		}
 		else
 		{
-			Uninstaller u(argv[1]);
-			u.uninstall();
-			ReceiptsDb::removePackage(argv[1]);
+			ReceiptsDb::removePackage(argv[1], true);
 			
 			std::cout << "Package " << argv[1] << " has been successfully uninstalled.\n";
 		}
@@ -47,3 +45,4 @@ static void showHelp()
 			"In default operation mode, uninstalls the given `package'.\n";
 	exit(1);
 }
+
