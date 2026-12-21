@@ -4,6 +4,8 @@
 #include <CoreFoundation/CFPropertyList.h>
 #include <CoreFoundation/CFData.h>
 #include <fcntl.h>
+#include <cstdlib>
+#include <cstdio>
 #include <stdexcept>
 #include <ctime>
 #include <sstream>
@@ -46,8 +48,11 @@ bool ReceiptsDb::getInstalledPackageInfo(const char* identifier, ReceiptsDb::Ins
 			kCFPropertyListImmutable, nullptr, nullptr);
 	CFRelease(data);
 	
-	if (plist == nullptr)
-		throw std::runtime_error("Failed to parse plist in getInstalledPackageInfo()");
+	if (plist == nullptr || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+	{
+		if (plist) CFRelease(plist);
+		throw std::runtime_error("Failed to parse receipt dictionary");
+	}
 	
 	info.identifier = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("PackageIdentifier")));
 	info.version = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("PackageVersion")));
@@ -56,7 +61,7 @@ bool ReceiptsDb::getInstalledPackageInfo(const char* identifier, ReceiptsDb::Ins
 	info.packageFileName = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("PackageFileName")));
 	
 	date = (CFDateRef) CFDictionaryGetValue(plist, CFSTR("InstallDate"));
-	info.installDate = CFDateGetAbsoluteTime(date);
+	info.installDate = date && CFGetTypeID(date) == CFDateGetTypeID() ? CFDateGetAbsoluteTime(date) : 0;
 	
 	CFRelease(plist);
 	return true;
@@ -88,10 +93,17 @@ bool ReceiptsDb::getInstalledPackageInfo(const char* identifier, std::string& pl
 			kCFPropertyListImmutable, nullptr, nullptr);
 	CFRelease(data);
 	
+	if (plist == nullptr || CFGetTypeID(plist) != CFDictionaryGetTypeID())
+	{
+		if (plist) CFRelease(plist);
+		throw std::runtime_error("Failed to parse receipt dictionary");
+	}
 	data = CFPropertyListCreateData(nullptr, plist,
 			kCFPropertyListXMLFormat_v1_0, 0, nullptr);
 	CFRelease(plist);
 	
+	if (data == nullptr)
+		throw std::runtime_error("Cannot serialize receipt dictionary");
 	plistXml.assign((const char*) CFDataGetBytePtr(data), CFDataGetLength(data));
 	CFRelease(data);
 	
@@ -119,59 +131,43 @@ static std::string cfstring2stdstring(CFStringRef str)
 	std::unique_ptr<char[]> buffer;
 	CFIndex maxLen;
 	
-	if (str == nullptr)
+	if (str == nullptr || CFGetTypeID(str) != CFStringGetTypeID())
 		return std::string();
 	
 	cstr = CFStringGetCStringPtr(str, kCFStringEncodingUTF8);
 	if (cstr != nullptr)
 		return cstr;
 	
-	maxLen = CFStringGetMaximumSizeForEncoding(CFStringGetLength(str), kCFStringEncodingUTF8);
+	maxLen = CFStringGetMaximumSizeForEncoding(CFStringGetLength(str), kCFStringEncodingUTF8) + 1;
 	buffer.reset(new char[maxLen]);
 	
 	if (CFStringGetCString(str, buffer.get(), maxLen, kCFStringEncodingUTF8))
-		return std::string(buffer.get(), CFStringGetLength(str));
+		return std::string(buffer.get());
 	else
 		return std::string();
 }
 
 static void mkdirs(const char* dir)
 {
-	std::string str;
-	const char* p = dir;
-	
-	if (::mkdir(dir, 0755) == 0 || errno == EEXIST)
-		return;
-	
-	while (p != nullptr)
+	std::string path(dir);
+	for (size_t pos = 1; pos <= path.size(); ++pos)
 	{
-		p = strchr(p, '/');
-		if (p == nullptr)
-			str = dir;
-		else
-			str.assign(dir, p-dir);
-		
-		if (::mkdir(str.c_str(), 0755) != 0)
-		{
-			if (errno != EEXIST)
-				break;
-		}
-		
-		if (!p) break;
-		p++;
+		if (pos < path.size() && path[pos] != '/')
+			continue;
+		std::string part = path.substr(0, pos);
+		if (::mkdir(part.c_str(), 0755) == 0)
+			continue;
+		struct stat st;
+		if (errno != EEXIST || ::stat(part.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+			throw std::runtime_error("Cannot create receipt directory: " + part);
 	}
 }
 
-void ReceiptsDb::putInstalledPackageInfo(const char* identifier, const ReceiptsDb::InstalledPackageInfo& info)
+std::vector<uint8_t> ReceiptsDb::serializeInstalledPackageInfo(const ReceiptsDb::InstalledPackageInfo& info)
 {
 	CFDictionaryRef plist;
 	CFTypeRef keys[6], values[6];
 	CFDataRef plistData;
-	std::string path;
-	int fd, wr;
-	
-	mkdirs(RECEIPTS_DIR);
-	
 	keys[0] = CFSTR("PackageIdentifier");
 	keys[1] = CFSTR("PackageVersion");
 	keys[2] = CFSTR("InstallPrefixPath");
@@ -199,29 +195,19 @@ void ReceiptsDb::putInstalledPackageInfo(const char* identifier, const ReceiptsD
 	if (plistData == nullptr)
 		throw std::runtime_error("Cannot generate .plist");
 	
-	path = getReceiptsPath(identifier, ".plist");
-	fd = ::open(path.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
-	
-	if (fd == -1)
+	std::vector<uint8_t> bytes;
+	try
 	{
-		std::stringstream ss;
-		ss << "Cannot write plist file: " << strerror(errno) << std::endl;
-		throw std::runtime_error(ss.str());
+		const UInt8* data = CFDataGetBytePtr(plistData);
+		bytes.assign(data, data + CFDataGetLength(plistData));
 	}
-	
-	wr = ::write(fd, CFDataGetBytePtr(plistData), CFDataGetLength(plistData));
+	catch (...)
+	{
+		CFRelease(plistData);
+		throw;
+	}
 	CFRelease(plistData);
-	
-	if (wr == -1)
-	{
-		std::stringstream ss;
-		ss << "Cannot write plist file: " << strerror(errno) << std::endl;
-		
-		::close(fd);
-		throw std::runtime_error(ss.str());
-	}
-	
-	::close(fd);
+	return bytes;
 }
 
 static CFStringRef string2cfstring(const char* str)
@@ -229,8 +215,11 @@ static CFStringRef string2cfstring(const char* str)
 	return CFStringCreateWithCString(nullptr, str, kCFStringEncodingUTF8);
 }
 
-std::string getReceiptsPath(const char* identifier, const char* ext)
+static std::string getReceiptsPath(const char* identifier, const char* ext)
 {
+	if (!identifier || !*identifier || strchr(identifier, '/') ||
+			strcmp(identifier, ".") == 0 || strcmp(identifier, "..") == 0)
+		throw std::runtime_error("Invalid package identifier");
 	std::string path;
 	
 	path = RECEIPTS_DIR;
@@ -239,11 +228,6 @@ std::string getReceiptsPath(const char* identifier, const char* ext)
 	path += ext;
 	
 	return path;
-}
-
-std::string ReceiptsDb::getInstalledPackageBOMPath(const char* identifier)
-{
-	return getReceiptsPath(identifier, ".bom");
 }
 
 std::set<std::string> ReceiptsDb::getInstalledPackages()
@@ -282,3 +266,10 @@ void ReceiptsDb::removePackage(const char* identifier)
 	::unlink(path.c_str());
 }
 
+
+
+std::string ReceiptsDb::prepareJournalPath()
+{
+	mkdirs(RECEIPTS_DIR);
+	return std::string(RECEIPTS_DIR) + "/.darling-install-journal.sqlite3";
+}

@@ -1,6 +1,8 @@
 #ifndef RECEIPTSDB_H
 #define RECEIPTSDB_H
 #include <string>
+#include <vector>
+#include <stdint.h>
 #include <memory>
 #include <set>
 #include "bom/BOMStore.h"
@@ -19,10 +21,11 @@ namespace ReceiptsDb
 	bool getInstalledPackageInfo(const char* identifier, std::string& plist);
 	std::shared_ptr<BOMStore> getInstalledPackageBOM(const char* identifier);
 	
-	void putInstalledPackageInfo(const char* identifier, const InstalledPackageInfo& info);
-	std::string getInstalledPackageBOMPath(const char* identifier);
+	std::vector<uint8_t> serializeInstalledPackageInfo(const InstalledPackageInfo& info);
+
 	
 	std::set<std::string> getInstalledPackages();
+	std::string prepareJournalPath();
 	void removePackage(const char* identifier);
 }
 
