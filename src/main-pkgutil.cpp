@@ -155,7 +155,7 @@ int main_pkgutil(int argc, char** argv)
 		}
 		else if (forget)
 		{
-			ReceiptsDb::removePackage(packageId);
+			ReceiptsDb::removePackage(packageId, ReceiptsDb::Removal::ReceiptOnly);
 		}
 		else if (pkginfo || pkginfo_plist)
 		{

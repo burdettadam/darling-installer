@@ -1,6 +1,5 @@
 #include <iostream>
 #include <cstdlib>
-#include "pkg/Uninstaller.h"
 #include "pkg/ReceiptsDb.h"
 #include <cstring>
 #include <stdexcept>
@@ -24,9 +23,7 @@ int main_uninstaller(int argc, char** argv)
 		}
 		else
 		{
-			Uninstaller u(argv[1]);
-			u.uninstall();
-			ReceiptsDb::removePackage(argv[1]);
+			ReceiptsDb::removePackage(argv[1], ReceiptsDb::Removal::PayloadAndReceipt);
 			
 			std::cout << "Package " << argv[1] << " has been successfully uninstalled.\n";
 		}
