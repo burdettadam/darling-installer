@@ -7,7 +7,6 @@
 class Uninstaller
 {
 public:
-	Uninstaller(const char* package);
 	Uninstaller(std::shared_ptr<BOMStore> bom, const char* prefix);
 	
 	void uninstall();
@@ -19,4 +18,5 @@ private:
 };
 
 #endif /* UNINSTALLER_H */
+
 

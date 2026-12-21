@@ -26,8 +26,7 @@ namespace ReceiptsDb
 	
 	std::set<std::string> getInstalledPackages();
 	std::string prepareJournalPath();
-	enum class Removal { ReceiptOnly, PayloadAndReceipt };
-	void removePackage(const char* identifier, Removal mode);
+	void removePackage(const char* identifier, bool removePayload);
 }
 
 #endif /* RECEIPTSDB_H */

@@ -23,7 +23,7 @@ int main_uninstaller(int argc, char** argv)
 		}
 		else
 		{
-			ReceiptsDb::removePackage(argv[1], ReceiptsDb::Removal::PayloadAndReceipt);
+			ReceiptsDb::removePackage(argv[1], true);
 			
 			std::cout << "Package " << argv[1] << " has been successfully uninstalled.\n";
 		}
@@ -44,3 +44,4 @@ static void showHelp()
 			"In default operation mode, uninstalls the given `package'.\n";
 	exit(1);
 }
+

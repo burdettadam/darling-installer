@@ -3,21 +3,10 @@
 #include <stdexcept>
 #include <iostream>
 #include <unistd.h>
+#include <cerrno>
+#include <cstring>
+#include <sys/stat.h>
 #include "bom/BOMFilesBTree.h"
-
-Uninstaller::Uninstaller(const char* package)
-{
-	ReceiptsDb::InstalledPackageInfo installedPackageInfo;
-	
-	if (!ReceiptsDb::getInstalledPackageInfo(package, installedPackageInfo))
-		throw std::runtime_error("No such package is installed");
-	
-	m_prefix = installedPackageInfo.prefixPath;
-
-	auto bom = ReceiptsDb::getInstalledPackageBOM(package);
-	if (bom)
-		m_tree = bom->getFilesTree();
-}
 
 Uninstaller::Uninstaller(std::shared_ptr<BOMStore> bom, const char* prefix)
 : m_tree(bom->getFilesTree()), m_prefix(prefix)
@@ -48,18 +37,25 @@ void Uninstaller::uninstall(uint32_t parentID, std::string path)
 		
 		if (file.second.type() == kBOMFileTypeDirectory)
 		{
+			struct stat st;
+			if (::lstat(path.c_str(), &st) != 0) {
+				if (errno == ENOENT) continue;
+				throw std::runtime_error("Cannot inspect directory " + path + ": " + strerror(errno));
+			}
+			if (!S_ISDIR(st.st_mode))
+				throw std::runtime_error("Installed directory changed type: " + path);
 			uninstall(file.first, path);
 			
-			// rmdir() is silent, we don't care if non-empty dirs cannot be removed
-			::rmdir(path.c_str());
+			// Shared directories may remain nonempty; other failures require review.
+			if (::rmdir(path.c_str()) != 0 && errno != ENOENT && errno != ENOTEMPTY && errno != EEXIST)
+				throw std::runtime_error("Cannot remove directory " + path + ": " + strerror(errno));
 		}
 		else
 		{
 			// std::cout << "Unlink: " << path << std::endl;
-			if (::unlink(path.c_str()) == -1)
-			{
-				std::cerr << "Warning: cannot unlink " << path << std::endl;
-			}
+			if (::unlink(path.c_str()) != 0 && errno != ENOENT)
+				throw std::runtime_error("Cannot remove file " + path + ": " + strerror(errno));
 		}
 	}
 }
+
