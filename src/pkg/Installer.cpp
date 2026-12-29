@@ -197,7 +197,8 @@ std::vector<ChoiceScript::ChoiceState> Installer::choiceStates()
 				continue;
 			state.packages.push_back({ pkgId, ref.version });
 			
-			if (!ReceiptsDb::getInstalledPackageInfo(pkgId.c_str(), installed))
+			// An id that cannot name a receipt is simply not installed
+			if (!ReceiptsDb::isValidIdentifier(pkgId) || !ReceiptsDb::getInstalledPackageInfo(pkgId.c_str(), installed))
 				notInstalled++;
 			else
 			{
@@ -1205,7 +1206,6 @@ void Installer::extractPayload(const char* payloadFileName, std::string destinat
 	std::shared_ptr<Reader> cpioFile;
 	std::unique_ptr<LibarchivePayload> cpio;
 	struct stat st;
-	size_t basePathLen;
 	
 	path = getSubdirFilePath(payloadFileName);
 	
@@ -1221,8 +1221,6 @@ void Installer::extractPayload(const char* payloadFileName, std::string destinat
 	
 	if (destinationDir[destinationDir.length()-1] != '/')
 		destinationDir += '/';
-	path = destinationDir;
-	basePathLen = destinationDir.length();
 	
 	while (cpio->next(name, st, cpioFile))
 	{
@@ -1231,8 +1229,7 @@ void Installer::extractPayload(const char* payloadFileName, std::string destinat
 		if (name.empty() || name[0] == '/' || name.find('\0') != std::string::npos || !isSafeArchivePath(name))
 			throw std::runtime_error("Refusing to install payload entry outside the destination: " + name);
 
-		path.resize(basePathLen);
-		path += name;
+		path = destinationDir + name;
 		
 		if (!cpio->hardlinkTarget().empty())
 		{
@@ -1242,7 +1239,13 @@ void Installer::extractPayload(const char* payloadFileName, std::string destinat
 			continue;
 		}
 
-		mkParentDirs(path.c_str(), st.st_mode & 0777);
+		// "dir/" and "dir/." name dir itself, which gets the entry's mode, not a parent's
+		while (S_ISDIR(st.st_mode) && ((path.length() > 1 && path.back() == '/')
+				|| (path.length() > 2 && path.compare(path.length() - 2, 2, "/.") == 0)))
+			path.pop_back();
+
+		// Not the entry's mode: a file's would leave the directory without search permission
+		mkParentDirs(path.c_str(), 0755);
 
 		if (S_ISDIR(st.st_mode))
 		{
@@ -1351,7 +1354,7 @@ void Installer::extractFile(std::shared_ptr<Reader> reader, const char* dest, co
 		int rd, wr;
 		int32_t toread;
 
-		toread = std::min<int32_t>(4096, length-done);
+		toread = std::min<uint64_t>(4096, length-done);
 		rd = reader->read(buf.get(), toread, done);
 
 		if (rd != toread)
@@ -1424,6 +1427,12 @@ int Installer::installPayload(const char* subdir)
 	m_pkgInfo = loadPackageInfo();
 	identifier = m_pkgInfo->identifier();
 	m_installLocation = effectiveInstallLocation();
+	// Before this package's scripts, not only when its receipt is first looked up
+	if (!ReceiptsDb::isValidIdentifier(identifier))
+		throw std::runtime_error("Invalid package identifier: " + identifier);
+	// Also the receipt's prefix, which uninstalling removes files under
+	if (!isSafeArchivePath(m_installLocation))
+		throw std::runtime_error("Refusing an install location outside the target: " + m_installLocation);
 	
 	info("Installing package " + identifier + " version " + m_pkgInfo->version()
 			+ " (" + std::to_string(m_pkgInfo->installKBytes()) + " KB)");

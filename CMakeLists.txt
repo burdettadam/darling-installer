@@ -45,6 +45,19 @@ set(INSTALLER_ENGINE_SOURCES
 )
 
 include_directories(${INSTALLER_INFRA_DIR} ${CMAKE_SOURCE_DIR}/src/external/bomutils/src ${CMAKE_SOURCE_DIR}/src/external/sqlite)
+# The engine as a library, for PackageKit's install requests (on macOS the installer is a client of PackageKit,
+# so the PackageKit layer reaches the engine through this interface, not the other way round)
+set(DYLIB_COMPAT_VERSION "1.0.0")
+set(DYLIB_CURRENT_VERSION "1.0.0")
+set(DYLIB_INSTALL_NAME "/usr/lib/libdarling-installer.dylib")
+add_darling_library(darling-installer SHARED
+	${INSTALLER_ENGINE_SOURCES}
+	src/engine/InstallerEngine.cpp
+)
+make_fat(darling-installer)
+target_link_libraries(darling-installer z lzma darling_xar_archive xml2 cxx CoreFoundation Foundation sqlite3)
+install(TARGETS darling-installer DESTINATION libexec/darling/usr/lib)
+install(FILES src/engine/InstallerEngine.h DESTINATION libexec/darling/usr/include/darling-installer)
 
 add_darling_executable(installer
 	${INSTALLER_ENGINE_SOURCES}
@@ -75,8 +88,9 @@ install(TARGETS installer RUNTIME DESTINATION libexec/darling/usr/bin)
 set(BINARY_PACKAGING_MODE ON)
 InstallSymlink(installer libexec/darling/usr/bin/uninstaller)
 InstallSymlink(installer libexec/darling/usr/bin/pkgutil)
-# installer(8) lives in /usr/sbin on macOS
+# installer(8) and pkgutil(1) live in /usr/sbin on macOS
 InstallSymlink(../bin/installer libexec/darling/usr/sbin/installer)
+InstallSymlink(../bin/pkgutil libexec/darling/usr/sbin/pkgutil)
 
 install(FILES installer.8 DESTINATION libexec/darling/usr/share/man/man8)
 

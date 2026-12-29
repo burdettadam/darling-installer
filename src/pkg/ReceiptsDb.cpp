@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include "archive/FileReader.h"
+#include "CFStringUtil.h"
 
 static std::string cfstring2stdstring(CFStringRef str);
 static CFStringRef string2cfstring(const char* str);
@@ -56,6 +57,7 @@ bool ReceiptsDb::getInstalledPackageInfo(const char* identifier, ReceiptsDb::Ins
 		throw std::runtime_error("Failed to parse receipt dictionary");
 	}
 	
+	std::unique_ptr<const void, decltype(&CFRelease)> plistOwner(plist, CFRelease);
 	info.identifier = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("PackageIdentifier")));
 	info.version = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("PackageVersion")));
 	info.prefixPath = cfstring2stdstring((CFStringRef) CFDictionaryGetValue(plist, CFSTR("InstallPrefixPath")));
@@ -65,7 +67,6 @@ bool ReceiptsDb::getInstalledPackageInfo(const char* identifier, ReceiptsDb::Ins
 	date = (CFDateRef) CFDictionaryGetValue(plist, CFSTR("InstallDate"));
 	info.installDate = date && CFGetTypeID(date) == CFDateGetTypeID() ? CFDateGetAbsoluteTime(date) : 0;
 	
-	CFRelease(plist);
 	return true;
 }
 
@@ -127,26 +128,17 @@ std::shared_ptr<BOMStore> ReceiptsDb::getInstalledPackageBOM(const char* identif
 	return store;
 }
 
+// A missing value reads as empty. One that cannot be converted must not: an empty
+// prefix would make uninstall remove the BOM names from the root.
 static std::string cfstring2stdstring(CFStringRef str)
 {
-	const char* cstr;
-	std::unique_ptr<char[]> buffer;
-	CFIndex maxLen;
+	std::string result;
 	
-	if (str == nullptr || CFGetTypeID(str) != CFStringGetTypeID())
-		return std::string();
+	if (str != nullptr && (CFGetTypeID(str) != CFStringGetTypeID() ||
+			!cfStringToUtf8(str, result) || result.find('\0') != std::string::npos))
+		throw std::runtime_error("Receipt holds a string that is not valid Unicode");
 	
-	cstr = CFStringGetCStringPtr(str, kCFStringEncodingUTF8);
-	if (cstr != nullptr)
-		return cstr;
-	
-	maxLen = CFStringGetMaximumSizeForEncoding(CFStringGetLength(str), kCFStringEncodingUTF8) + 1;
-	buffer.reset(new char[maxLen]);
-	
-	if (CFStringGetCString(str, buffer.get(), maxLen, kCFStringEncodingUTF8))
-		return std::string(buffer.get());
-	else
-		return std::string();
+	return result;
 }
 
 static void mkdirs(const char* dir)
@@ -219,17 +211,21 @@ static CFStringRef string2cfstring(const char* str)
 
 static std::string getReceiptsPath(const char* identifier, const char* ext)
 {
-	if (!identifier || !*identifier || strchr(identifier, '/') ||
-			strcmp(identifier, ".") == 0 || strcmp(identifier, "..") == 0)
+	if (!identifier || !ReceiptsDb::isValidIdentifier(identifier))
 		throw std::runtime_error("Invalid package identifier");
 	std::string path;
-	
 	path = RECEIPTS_DIR;
 	path += '/';
 	path += identifier;
 	path += ext;
 	
 	return path;
+}
+
+bool ReceiptsDb::isValidIdentifier(const std::string& identifier)
+{
+	return !identifier.empty() && identifier != "." && identifier != ".." &&
+			identifier.find('/') == std::string::npos && identifier.find('\0') == std::string::npos;
 }
 
 std::set<std::string> ReceiptsDb::getInstalledPackages()
