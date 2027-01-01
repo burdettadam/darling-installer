@@ -1455,21 +1455,9 @@ int Installer::installPayload(const char* subdir)
 	else
 		scriptsDir[0] = 0; // no scripts
 	
-	if (ReceiptsDb::getInstalledPackageInfo(m_pkgInfo->identifier().c_str(), installedPackageInfo))
-	{
-		info("Uninstalling previous version " + installedPackageInfo.version);
-		phase("Uninstalling previous version...", -1);
-		
-		// uninstall
-		auto bom = ReceiptsDb::getInstalledPackageBOM(m_pkgInfo->identifier().c_str());
-		if (bom)
-		{
-			uninstall(bom,
-					installedPackageInfo.prefixPath.c_str());
-		}
-		isUpgrade = true;
-	}
-	
+	isUpgrade = ReceiptsDb::getInstalledPackageInfo(identifier.c_str(), installedPackageInfo);
+	auto previousBom = isUpgrade ? ReceiptsDb::getInstalledPackageBOM(identifier.c_str()) : nullptr;
+
 	if (scriptsDir[0] != 0)
 	{
 		phase("Running installer actions (preinstall)...", -1);
@@ -1479,6 +1467,14 @@ int Installer::installPayload(const char* subdir)
 			runInstallStepScript(PackageInfoXml::SCRIPT_PREUPGRADE, PackageInfoXml::SCRIPT_PREINSTALL);
 		else
 			runInstallStepScript(PackageInfoXml::SCRIPT_PREINSTALL);
+	}
+
+	// Upgrade scripts may inspect or reject the existing installation.
+	if (previousBom)
+	{
+		info("Uninstalling previous version " + installedPackageInfo.version);
+		phase("Uninstalling previous version...", -1);
+		uninstall(previousBom, installedPackageInfo.prefixPath.c_str());
 	}
 
 	info("Extracting files");
